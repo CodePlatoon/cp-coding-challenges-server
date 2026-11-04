@@ -1,4 +1,6 @@
+import logging
 import random
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -8,6 +10,20 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import CodingChallenge, SelectedChallenge
 from .serializers import RegisterSerializer, SelectedChallengeSerializer
+from .hub_spot import update_contact
+
+logger = logging.getLogger(__name__)
+
+
+def sync_hubspot(user, properties: dict) -> None:
+    """Push contact properties to HubSpot. Failures are logged, never raised."""
+    if user.hubspot_id is None:
+        return
+    if not update_contact(user.hubspot_id, properties):
+        logger.warning(
+            "HubSpot update failed for user %s (hubspot_id=%s): %s",
+            user.email, user.hubspot_id, properties,
+        )
 
 
 def clean_stderr(stderr: str) -> str:
@@ -47,6 +63,12 @@ class RegisterView(APIView):
                 submission=challenge.init_temp,
             ))
         SelectedChallenge.objects.bulk_create(selected)
+
+        sync_hubspot(user, {
+            'coding_challenge_account_created': timezone.now().date().isoformat(),
+            'current_coding_challenge_step': 'Challenge #1',
+            'coding_challenge_completed': 'false',
+        })
 
         refresh = RefreshToken.for_user(user)
         return Response({
@@ -119,6 +141,18 @@ class RunCodeView(APIView):
             selected.passed = True
             selected.save(update_fields=['passed'])
 
+            # Challenge number = position (1-3) among the user's challenges by order,
+            # matching how ChallengeListView presents them.
+            ordered_ids = list(
+                SelectedChallenge.objects
+                .filter(applicant=request.user)
+                .order_by('challenge__order')
+                .values_list('id', flat=True)
+            )
+            position = ordered_ids.index(selected.id) + 1
+            next_step = 'Completed' if position >= len(ordered_ids) else f'Challenge #{position + 1}'
+            sync_hubspot(request.user, {'current_coding_challenge_step': next_step})
+
         return Response({
             'passed': selected.passed,
             'stdout': result['stdout'],
@@ -145,4 +179,5 @@ class UserCompleteView(APIView):
 
         user.completed = True
         user.save(update_fields=['completed'])
+        sync_hubspot(user, {'coding_challenge_completed': 'true'})
         return Response({'detail': 'Application submitted successfully.'})

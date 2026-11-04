@@ -1,0 +1,164 @@
+# API Reference
+
+Routing: `api_proj/urls.py`. Views: `core/views.py`. Serializers: `core/serializers.py`.
+
+All API routes are under `/api/`. Unless marked **public**, send `Authorization: Bearer <access token>`.
+
+| Method | Path | View | Auth |
+|---|---|---|---|
+| POST | `/api/auth/register/` | `RegisterView` | public |
+| POST | `/api/auth/login/` | simplejwt `TokenObtainPairView` | public |
+| POST | `/api/auth/refresh/` | simplejwt `TokenRefreshView` | public |
+| GET | `/api/challenges/` | `ChallengeListView` | required |
+| PATCH | `/api/challenges/<uuid>/save/` | `SaveSubmissionView` | required |
+| POST | `/api/challenges/<uuid>/run/` | `RunCodeView` | required |
+| PATCH | `/api/user/complete/` | `UserCompleteView` | required |
+| — | `/admin/` | Django admin | session login |
+
+> The `<uuid>` in the challenge routes is a **`SelectedChallenge` id**, not a `CodingChallenge` id. Lookups are scoped to `request.user`, so another user's id returns 404.
+
+### Endpoint map and external side effects
+
+```mermaid
+flowchart LR
+    subgraph Public["Public (AllowAny)"]
+        REG["POST /api/auth/register/"]
+        LOGIN["POST /api/auth/login/"]
+        REF["POST /api/auth/refresh/"]
+    end
+    subgraph Auth["JWT required"]
+        LIST["GET /api/challenges/"]
+        SAVE["PATCH /api/challenges/{id}/save/"]
+        RUN["POST /api/challenges/{id}/run/"]
+        DONE["PATCH /api/user/complete/"]
+    end
+    DB[("PostgreSQL")]
+    J0(["Judge0"])
+    HS(["HubSpot"])
+
+    REG --> DB
+    REG -- "verify email + set 3 properties" --> HS
+    LOGIN --> DB
+    LIST --> DB
+    SAVE --> DB
+    RUN --> DB
+    RUN -- "execute code" --> J0
+    RUN -- "advance step (first pass only)" --> HS
+    DONE --> DB
+    DONE -- "completed = true" --> HS
+```
+
+Typical call order from the frontend:
+
+```mermaid
+sequenceDiagram
+    actor FE as Frontend
+    participant API as Django API
+    FE->>API: POST /api/auth/register/ (or /login/)
+    API-->>FE: access + refresh tokens
+    FE->>API: GET /api/challenges/
+    API-->>FE: 3 assignments
+    loop for each challenge
+        FE->>API: PATCH /api/challenges/{id}/save/ (as the user types)
+        FE->>API: POST /api/challenges/{id}/run/
+        API-->>FE: passed / stdout / stderr
+    end
+    FE->>API: PATCH /api/user/complete/
+    API-->>FE: 200 Application submitted
+    Note over FE,API: When the access token expires (60 min), POST /api/auth/refresh/
+```
+
+---
+
+## POST `/api/auth/register/`
+
+Creates a user, linked to an existing HubSpot contact, and assigns 3 random challenges. See [authentication.md](authentication.md) and [hubspot.md](hubspot.md).
+
+Request:
+```json
+{ "email": "a@example.com", "password": "at-least-8-chars" }
+```
+
+| Status | Body |
+|---|---|
+| 201 | `{ "access": "...", "refresh": "..." }` |
+| 400 | DRF field errors (invalid or duplicate email, password under 8 characters) |
+| 400 | `{ "email": ["This email is not found, ensure to use the same email from step 1 of the application"] }`: the email isn't a HubSpot contact, or the HubSpot lookup failed |
+| 500 | `{ "detail": "Not enough challenges in the database. Run seed_challenges first." }` |
+
+**HubSpot side effects on 201:** `coding_challenge_account_created` = today (UTC), `current_coding_challenge_step` = `"Challenge #1"`, `coding_challenge_completed` = `"false"`. A failed update is logged and does not change the response.
+
+## POST `/api/auth/login/`
+
+Body `{ "email", "password" }`. Returns `{ "access", "refresh" }` (simplejwt standard).
+
+## POST `/api/auth/refresh/`
+
+Body `{ "refresh" }`. Returns `{ "access" }`.
+
+## GET `/api/challenges/`
+
+Returns the current user's 3 assignments, ordered by `challenge.order`.
+
+```json
+[
+  {
+    "id": "<selected-challenge uuid>",
+    "challenge": {
+      "id": "<coding-challenge uuid>",
+      "mini_lesson": "# Lesson ...",
+      "init_temp": "starter code",
+      "order": 3
+    },
+    "submission": "user's current code",
+    "passed": false
+  }
+]
+```
+
+The `tests` field is never serialized.
+
+## PATCH `/api/challenges/<uuid>/save/`
+
+Body `{ "submission": "<code>" }`. Stores the code and does **not** call Judge0.
+
+- 200 `{ "status": "saved" }`
+- 404 if the id doesn't belong to the user
+
+A missing `submission` key saves an empty string.
+
+## POST `/api/challenges/<uuid>/run/`
+
+Body `{ "submission": "<code>" }` (optional; it falls back to the stored submission). Saves the code, then runs it with the challenge's tests on Judge0. See [code-execution.md](code-execution.md).
+
+| Status | Body |
+|---|---|
+| 200 | `{ "passed": bool, "stdout": "...", "stderr": "..." }` |
+| 400 | `{ "detail": "No code submitted." }` (empty or whitespace-only) |
+| 404 | not the user's challenge |
+| 502 | `{ "detail": "<Judge0 connection error>" }` |
+| 504 | `{ "detail": "Code execution timed out. Please try again." }` |
+
+`passed` in the response is the stored value. Once true it stays true, even if this particular run failed. Use `stderr` to see why the latest run failed.
+
+**HubSpot side effect:** only on the run that first flips `passed` to true, `current_coding_challenge_step` is set to `"Challenge #2"`, `"Challenge #3"` or `"Completed"`, based on this challenge's position (1–3) among the user's assignments. See [hubspot.md](hubspot.md).
+
+## PATCH `/api/user/complete/`
+
+Marks the application as submitted. No body.
+
+| Status | Body |
+|---|---|
+| 200 | `{ "detail": "Application submitted successfully." }` |
+| 400 | `{ "detail": "Challenges not yet assigned." }` (fewer than 3 assignments) |
+| 403 | `{ "detail": "All challenges must be passed before submitting." }` |
+
+**HubSpot side effect on 200:** `coding_challenge_completed` = `"true"`.
+
+## Serializers
+
+| Serializer | Fields | Notes |
+|---|---|---|
+| `RegisterSerializer` | `email`, `password` (write-only, min 8 chars) | `validate_email` requires the email to exist in HubSpot and keeps the contact id. `create` calls `User.objects.create_user(..., hubspot_id=...)`. |
+| `CodingChallengeSerializer` | `id`, `mini_lesson`, `init_temp`, `order` | `tests` is deliberately excluded. |
+| `SelectedChallengeSerializer` | `id`, `challenge` (nested, read-only), `submission`, `passed` | |

@@ -22,6 +22,7 @@ class UserManager(BaseUserManager):
 
 class User(AbstractBaseUser, PermissionsMixin):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    hubspot_id = models.PositiveBigIntegerField(null=True, blank=True)
     email = models.EmailField(unique=True)
     completed = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)

@@ -1,5 +1,10 @@
 from rest_framework import serializers
 from .models import User, CodingChallenge, SelectedChallenge
+from .hub_spot import get_contact_id_by_email
+
+HUBSPOT_EMAIL_NOT_FOUND = (
+    "This email is not found, ensure to use the same email from step 1 of the application"
+)
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -9,10 +14,20 @@ class RegisterSerializer(serializers.ModelSerializer):
         model = User
         fields = ('email', 'password')
 
+    def validate_email(self, value):
+        # Runs after the model's unique-email validator, so already-registered
+        # emails are rejected without calling HubSpot.
+        hubspot_id = get_contact_id_by_email(value)
+        if hubspot_id is None:
+            raise serializers.ValidationError(HUBSPOT_EMAIL_NOT_FOUND)
+        self._hubspot_id = hubspot_id
+        return value
+
     def create(self, validated_data):
         user = User.objects.create_user(
             email=validated_data['email'],
             password=validated_data['password'],
+            hubspot_id=self._hubspot_id,
         )
         return user
 
