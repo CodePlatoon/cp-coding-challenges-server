@@ -6,7 +6,7 @@ Sources: `core/models.py` (`User`, `UserManager`), `core/serializers.py` (`Regis
 
 JWT through `djangorestframework-simplejwt`. Clients send `Authorization: Bearer <access>`. Access tokens last 60 minutes and refresh tokens last 7 days. See [configuration.md](configuration.md).
 
-`IsAuthenticated` is the global default. A view must opt out explicitly with `AllowAny` to be public. Only `RegisterView` does.
+`IsAuthenticated` is the global default. A view must opt out explicitly with `AllowAny` to be public. `RegisterView`, `PasswordResetRequestView` and `PasswordResetConfirmView` do (simplejwt's login and refresh views are public themselves).
 
 ## Custom user
 
@@ -71,6 +71,35 @@ sequenceDiagram
     FE->>P: Authorization: Bearer new access
     P-->>FE: 200
 ```
+
+## Password reset
+
+Two public endpoints (`PasswordResetRequestView`, `PasswordResetConfirmView`) use Django's `default_token_generator` and `urlsafe_base64_encode(force_bytes(user.pk))`. No model changes and no HubSpot calls.
+
+- Request: the email is looked up with `email__iexact` among active users. The lookup prefers an exact email match, then falls back to a case-insensitive one ordered by pk. The response is always the same generic 200 (a malformed email gets 400, which reveals nothing about accounts). If a user matches, the email is sent through a bounded `ThreadPoolExecutor` (2 workers, `EMAIL_TIMEOUT` seconds per SMTP connection) so SMTP latency doesn't distinguish known from unknown emails. Send failures are logged.
+- Link: `{FRONTEND_URL}/reset-password?uid=<uid>&token=<token>`. Tokens expire after `PASSWORD_RESET_TIMEOUT` (3600 s) and are single-use, because the token hash includes the password hash and `last_login`.
+- Confirm: decode uid, load the user, reject inactive users, check the token, then `set_password`. Every uid or token failure returns the same 400 `{"token": [...]}`.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant FE as Frontend
+    participant API as Django API
+    participant M as Email
+    U->>FE: enter email
+    FE->>API: POST /api/auth/password-reset/ {email}
+    API-->>FE: 200 generic detail (always)
+    API--)M: reset link (only for an active match, async)
+    M-->>U: email with /reset-password?uid&token
+    U->>FE: open link, enter new password
+    FE->>API: POST /api/auth/password-reset/confirm/ {uid, token, password}
+    API-->>FE: 200 (or 400 invalid link / short password)
+    FE->>U: redirect to /auth
+```
+
+Both views set `authentication_classes = []`, so a stale or invalid `Authorization: Bearer` header is ignored instead of causing a 401. (`RegisterView` still uses the global JWT authentication and has this latent issue.)
+
+Issued JWTs (refresh tokens last 7 days) are not revoked on reset.
 
 ## Authorization model
 

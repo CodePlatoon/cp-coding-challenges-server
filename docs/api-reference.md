@@ -9,6 +9,8 @@ All API routes are under `/api/`. Unless marked **public**, send `Authorization:
 | POST | `/api/auth/register/` | `RegisterView` | public |
 | POST | `/api/auth/login/` | simplejwt `TokenObtainPairView` | public |
 | POST | `/api/auth/refresh/` | simplejwt `TokenRefreshView` | public |
+| POST | `/api/auth/password-reset/` | `PasswordResetRequestView` | public |
+| POST | `/api/auth/password-reset/confirm/` | `PasswordResetConfirmView` | public |
 | GET | `/api/challenges/` | `ChallengeListView` | required |
 | PATCH | `/api/challenges/<uuid>/save/` | `SaveSubmissionView` | required |
 | POST | `/api/challenges/<uuid>/run/` | `RunCodeView` | required |
@@ -25,6 +27,8 @@ flowchart LR
         REG["POST /api/auth/register/"]
         LOGIN["POST /api/auth/login/"]
         REF["POST /api/auth/refresh/"]
+        PRR["POST /api/auth/password-reset/"]
+        PRC["POST /api/auth/password-reset/confirm/"]
     end
     subgraph Auth["JWT required"]
         LIST["GET /api/challenges/"]
@@ -35,7 +39,11 @@ flowchart LR
     DB[("PostgreSQL")]
     J0(["Judge0"])
     HS(["HubSpot"])
+    MAIL(["SMTP / email backend"])
 
+    PRR --> DB
+    PRR -- "reset link (only if account is active)" --> MAIL
+    PRC --> DB
     REG --> DB
     REG -- "verify email + set 3 properties" --> HS
     LOGIN --> DB
@@ -95,6 +103,40 @@ Body `{ "email", "password" }`. Returns `{ "access", "refresh" }` (simplejwt sta
 ## POST `/api/auth/refresh/`
 
 Body `{ "refresh" }`. Returns `{ "access" }`.
+
+## POST `/api/auth/password-reset/`
+
+Public, with authentication disabled (a stale `Authorization` header is ignored, never a 401). Requests a password-reset email. Makes no HubSpot calls. See [authentication.md](authentication.md).
+
+Request:
+```json
+{ "email": "a@example.com" }
+```
+
+| Status | Body |
+|---|---|
+| 200 | `{ "detail": "If an account exists for that email, a reset link has been sent." }` |
+| 400 | `{ "email": ["Enter a valid email address."] }` (also `"This field is required."`): malformed or missing email only |
+
+The 200 is identical whether or not an active account matches (case-insensitive). When one does, an email with this link is sent: `{FRONTEND_URL}/reset-password?uid=<urlsafe base64 of user pk>&token=<token>`. The link expires after `PASSWORD_RESET_TIMEOUT` (1 hour) and stops working once the password changes. Sending is queued on a small thread pool (2 workers, SMTP timeout `EMAIL_TIMEOUT`), and a failure is logged and does not change the response.
+
+## POST `/api/auth/password-reset/confirm/`
+
+Public, with authentication disabled (a stale `Authorization` header is ignored). Sets a new password from a reset link.
+
+Request:
+```json
+{ "uid": "<from link>", "token": "<from link>", "password": "at-least-8-chars" }
+```
+
+| Status | Body |
+|---|---|
+| 200 | `{ "detail": "Your password has been reset." }` |
+| 400 | `{ "token": ["This reset link is invalid or has expired."] }`: bad, tampered, expired or reused token, unknown or malformed uid, or inactive user |
+| 400 | `{ "password": ["Ensure this field has at least 8 characters."] }` (or required) |
+| 400 | `{ "uid": ["This field is required."] }` / `{ "token": [...] }` when missing |
+
+The password rule is the same as registration (min 8, no Django validators). Existing refresh and access tokens are not revoked.
 
 ## GET `/api/challenges/`
 
@@ -160,5 +202,7 @@ Marks the application as submitted. No body.
 | Serializer | Fields | Notes |
 |---|---|---|
 | `RegisterSerializer` | `email`, `password` (write-only, min 8 chars) | `validate_email` requires the email to exist in HubSpot and keeps the contact id. `create` calls `User.objects.create_user(..., hubspot_id=...)`. |
+| `PasswordResetRequestSerializer` | `email` (`EmailField`) | Format check only. |
+| `PasswordResetConfirmSerializer` | `uid`, `token`, `password` (write-only, min 8 chars) | uid and token are checked in the view. |
 | `CodingChallengeSerializer` | `id`, `mini_lesson`, `init_temp`, `order` | `tests` is deliberately excluded. |
 | `SelectedChallengeSerializer` | `id`, `challenge` (nested, read-only), `submission`, `passed` | |

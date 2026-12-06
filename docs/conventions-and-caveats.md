@@ -44,10 +44,14 @@ These are observations from reading the code, not changes made.
 4. **Judge0 settings are read at import time** in `core/judge0.py`. Changing the environment variables requires a process restart.
 5. **Unedited starter templates are invalid Python** by design, so they always produce a `SyntaxError`.
 6. **Seed edits don't propagate.** See [challenges-and-seeding.md](challenges-and-seeding.md).
-7. **No test coverage.** `core/tests.py` is empty. The invariants above are the best candidates for tests: `passed` never reverts, `tests` never serialized, cross-user access returns 404, completion is blocked until all 3 pass, and the HubSpot calls (with `core.hub_spot` mocked) fire with the right properties.
+7. **Little test coverage.** `core/tests.py` only covers password reset and a login smoke test. The invariants above are the best candidates for tests: `passed` never reverts, `tests` never serialized, cross-user access returns 404, completion is blocked until all 3 pass, and the HubSpot calls (with `core.hub_spot` mocked) fire with the right properties.
 8. **Documentation drift.** `CLAUDE.md` says "randomly assigned 3 challenges" and the seed provides 9. The two are consistent (3 are sampled from 9), but registration only needs a pool of at least 3.
 9. **Unused import.** `core/models.py` imports `random` but never uses it.
 10. **The HubSpot lookup can't tell "not found" from "error".** `get_contact_id_by_email` returns `None` on any failure, so a bad `HS_SERVICE_KEY` or a HubSpot outage shows applicants "This email is not found...". Returning distinct results (and a 502 for upstream errors) would make this easier to diagnose.
 11. **`HS_SERVICE_KEY` is required at import.** Every process, including `manage.py migrate`, fails without it. This includes CI and local runs that never touch HubSpot.
 12. **The HubSpot step can go backwards if challenges are solved out of order.** For example, passing the 3rd challenge first sets "Completed", and passing the 2nd afterwards sets "Challenge #3". This is fine as long as the frontend enforces the order.
 13. **HubSpot calls are synchronous with no retry.** Failed updates are only logged (see [hubspot.md](hubspot.md)), and each call can add up to 10 s to a request.
+14. **Password-reset endpoints are not rate limited.** `/api/auth/password-reset/` can be used to send repeated emails to any registered address, and the confirm endpoint can be hammered. Add DRF throttling as a follow-up.
+15. **Reset does not revoke issued tokens.** Refresh tokens (7 days) and access tokens (60 min) issued before a reset keep working. Blacklisting would need `rest_framework_simplejwt.token_blacklist`.
+16. **Reset emails are sent from a 2-worker thread pool** (`EMAIL_TIMEOUT` bounds each SMTP attempt) with no retry. A failure is only logged, and a process shutdown can drop a queued email.
+17. **`RegisterView` still inherits JWT authentication**, so a stale `Authorization: Bearer` header on `/api/auth/register/` returns 401. The reset views disable authentication to avoid this.

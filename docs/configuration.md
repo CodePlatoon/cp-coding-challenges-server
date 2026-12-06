@@ -50,7 +50,7 @@ REST_FRAMEWORK = {
 }
 ```
 
-Every view requires a valid JWT unless it sets `permission_classes = [AllowAny]`. Only `RegisterView` does. The login and refresh views are simplejwt's own, and they are public because simplejwt's `TokenObtainPairView` and `TokenRefreshView` set `AllowAny` themselves.
+Every view requires a valid JWT unless it sets `permission_classes = [AllowAny]`. `RegisterView`, `PasswordResetRequestView` and `PasswordResetConfirmView` do. The login and refresh views are simplejwt's own, and they are public because simplejwt's `TokenObtainPairView` and `TokenRefreshView` set `AllowAny` themselves.
 
 ## JWT (simplejwt)
 
@@ -59,6 +59,21 @@ Every view requires a valid JWT unless it sets `permission_classes = [AllowAny]`
 | Access token lifetime | 60 minutes |
 | Refresh token lifetime | 7 days |
 | Header type | `Bearer` |
+
+## Password reset and email
+
+| Setting | Env var | Default |
+|---|---|---|
+| `FRONTEND_URL` | `FRONTEND_URL` | `http://localhost:5173` (base of the reset link; a trailing slash is stripped) |
+| `PASSWORD_RESET_TIMEOUT` | none | `3600` seconds (hard-coded) |
+| `EMAIL_BACKEND` | `EMAIL_BACKEND` | `django.core.mail.backends.console.EmailBackend` (prints emails to the server console) |
+| `EMAIL_HOST` / `EMAIL_PORT` | `EMAIL_HOST` / `EMAIL_PORT` | `localhost` / `25` |
+| `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | same names | empty |
+| `EMAIL_USE_TLS` | `EMAIL_USE_TLS` | `False` (the string `"True"` enables it, like `DEBUG`) |
+| `EMAIL_TIMEOUT` | `EMAIL_TIMEOUT` | `10` seconds (socket timeout for SMTP) |
+| `DEFAULT_FROM_EMAIL` | `DEFAULT_FROM_EMAIL` | `webmaster@localhost` |
+
+For real delivery set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` plus the SMTP variables.
 
 ## CORS
 

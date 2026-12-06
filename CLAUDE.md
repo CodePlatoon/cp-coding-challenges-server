@@ -14,12 +14,12 @@ pip install -r requirements.txt
 python manage.py migrate
 python manage.py seed_challenges        # required before any user can register (needs >= 3 challenges)
 python manage.py runserver
-python manage.py test                    # all tests (core/tests.py is currently empty)
+python manage.py test                    # all tests (core/tests.py covers password reset; needs HS_SERVICE_KEY set)
 python manage.py test core.tests.ClassName.test_name   # single test
 docker build -t server . && docker run -p 8000:8000 --env-file .env server   # gunicorn api_proj.wsgi
 ```
 
-Config comes from `.env` (see `.env.example`): `SECRET_KEY`, `DEBUG`, `DB_*`, `JUDGE0_API_KEY`, `JUDGE0_API_HOST`, `HS_SERVICE_KEY` (required — `core/hub_spot.py` raises at import without it), `CORS_ALLOWED_ORIGINS` (comma-separated), and optionally `ALLOWED_HOSTS`. The database is PostgreSQL only (no SQLite fallback), defaulting to `postgres@localhost:5432`.
+Config comes from `.env` (see `.env.example`): `SECRET_KEY`, `DEBUG`, `DB_*`, `JUDGE0_API_KEY`, `JUDGE0_API_HOST`, `HS_SERVICE_KEY` (required — `core/hub_spot.py` raises at import without it), `CORS_ALLOWED_ORIGINS` (comma-separated), password-reset/email settings (`FRONTEND_URL` default `http://localhost:5173`, `EMAIL_BACKEND` default console backend, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `EMAIL_TIMEOUT` (default 10), `DEFAULT_FROM_EMAIL`; `PASSWORD_RESET_TIMEOUT` is fixed at 3600 in settings), and optionally `ALLOWED_HOSTS`. The database is PostgreSQL only (no SQLite fallback), defaulting to `postgres@localhost:5432`.
 
 ## Architecture
 

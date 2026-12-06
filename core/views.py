@@ -1,6 +1,13 @@
 import logging
 import random
+from concurrent.futures import ThreadPoolExecutor
+from django.conf import settings
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
 from django.utils import timezone
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -8,8 +15,13 @@ from rest_framework.permissions import AllowAny
 from rest_framework.generics import get_object_or_404
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import CodingChallenge, SelectedChallenge
-from .serializers import RegisterSerializer, SelectedChallengeSerializer
+from .models import User, CodingChallenge, SelectedChallenge
+from .serializers import (
+    RegisterSerializer,
+    SelectedChallengeSerializer,
+    PasswordResetRequestSerializer,
+    PasswordResetConfirmSerializer,
+)
 from .hub_spot import update_contact
 
 logger = logging.getLogger(__name__)
@@ -75,6 +87,94 @@ class RegisterView(APIView):
             'access': str(refresh.access_token),
             'refresh': str(refresh),
         }, status=status.HTTP_201_CREATED)
+
+
+PASSWORD_RESET_REQUEST_DETAIL = "If an account exists for that email, a reset link has been sent."
+PASSWORD_RESET_INVALID_LINK = "This reset link is invalid or has expired."
+
+
+_reset_mail_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='pw-reset-mail')
+
+
+def send_password_reset_email(email: str, link: str) -> None:
+    """Send the reset email. Failures are logged, never raised."""
+    try:
+        send_mail(
+            subject='Reset your password',
+            message=(
+                'We received a request to reset your password.\n\n'
+                f'Open this link to choose a new password:\n{link}\n\n'
+                'This link expires in 1 hour. If you did not request a reset, '
+                'you can ignore this email.'
+            ),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+    except Exception:
+        logger.exception("Failed to send password reset email")
+
+
+def dispatch_password_reset_email(email: str, link: str) -> None:
+    """Queue the send on a small bounded pool so SMTP latency does not reveal
+    whether the account exists.
+
+    Tests patch this function to run the helper inline.
+    """
+    _reset_mail_executor.submit(send_password_reset_email, email, link)
+
+
+class PasswordResetRequestView(APIView):
+    # No authentication: a stale Bearer header must not turn into a 401.
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        if not serializer.is_valid():
+            # Format errors say nothing about whether an account exists.
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        email = serializer.validated_data['email']
+        active = User.objects.filter(is_active=True)
+        user = (
+            active.filter(email=email).first()
+            or active.filter(email__iexact=email).order_by('pk').first()
+        )
+        if user is not None:
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            base = settings.FRONTEND_URL.rstrip('/')
+            link = f'{base}/reset-password?uid={uid}&token={token}'
+            dispatch_password_reset_email(user.email, link)
+
+        return Response({'detail': PASSWORD_RESET_REQUEST_DETAIL}, status=status.HTTP_200_OK)
+
+
+class PasswordResetConfirmView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        data = serializer.validated_data
+
+        invalid = Response(
+            {'token': [PASSWORD_RESET_INVALID_LINK]}, status=status.HTTP_400_BAD_REQUEST,
+        )
+        try:
+            pk = urlsafe_base64_decode(data['uid']).decode()
+            user = User.objects.get(pk=pk)
+        except (ValueError, TypeError, OverflowError, User.DoesNotExist, ValidationError):
+            return invalid
+        if not user.is_active or not default_token_generator.check_token(user, data['token']):
+            return invalid
+
+        user.set_password(data['password'])
+        user.save()
+        return Response({'detail': 'Your password has been reset.'}, status=status.HTTP_200_OK)
 
 
 class ChallengeListView(APIView):
