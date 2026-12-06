@@ -74,7 +74,7 @@ Every view requires a valid JWT unless it sets `permission_classes = [AllowAny]`
 | `EMAIL_TIMEOUT` | `EMAIL_TIMEOUT` | `10` seconds (socket timeout for SMTP) |
 | `DEFAULT_FROM_EMAIL` | `DEFAULT_FROM_EMAIL` | `webmaster@localhost` |
 
-For real delivery set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` plus the SMTP variables.
+For real delivery set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` plus the SMTP variables. The production values (Google Workspace SMTP relay, no auth) and the DNS status are in [deployment.md](deployment.md#production-email-google-workspace-smtp-relay).
 
 ## CORS
 

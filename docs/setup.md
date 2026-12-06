@@ -40,6 +40,17 @@ python manage.py test core.tests.ClassName.test_name   # a single test
 
 `core/tests.py` covers the password-reset endpoints and a login smoke test. Tests need PostgreSQL (Django creates `test_<DB_NAME>`) and `HS_SERVICE_KEY` set, because `core/hub_spot.py` raises at import. They make no HubSpot, Judge0 or SMTP calls: the test runner uses the in-memory mail backend, and the email dispatch is patched to run inline. If a run fails with "database test_postgres is being accessed by other users", close the other session or use `--keepdb`.
 
+## Trying the password-reset flow locally
+
+1. Run `python manage.py runserver` with the default console email backend (leave `EMAIL_BACKEND` unset) and the client on `http://localhost:5173`.
+2. Request a reset for a registered email, from the client's "Forgot my password" modal or `POST /api/auth/password-reset/`.
+3. The email is printed in the `runserver` terminal.
+4. Open the link from the email and set a new password.
+
+Gotcha: the console backend prints the raw MIME body encoded as quoted-printable. Every `=` in the link appears as `=3D`, and long lines wrap with a trailing `=`. Remove the `3D`s and join the wrapped line before pasting the link, otherwise the confirm call returns 400 "invalid or expired". Real mail clients decode this, so production is unaffected.
+
+The token is also invalidated by a login after the request (`last_login` is part of the token hash) and by a completed reset, so always use the newest email.
+
 ## Environment variables
 
 Loaded from `.env` at the project root by `python-dotenv` (`api_proj/settings.py:6`). `.env` is not committed.
@@ -48,13 +59,13 @@ Loaded from `.env` at the project root by `python-dotenv` (`api_proj/settings.py
 |---|---|---|
 | `SECRET_KEY` | `dev-only-insecure-key-replace-in-env` | Django secret key. **Set it in production.** |
 | `DEBUG` | `True` | The string `"True"` enables debug. Any other value disables it. |
-| `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated. |
+| `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated bare host names: no scheme, no port, no spaces. In production use the API domain (plus the Elastic IP if called directly). A wrong value gives a `DisallowedHost` 400 on every request. |
 | `DB_NAME` | `postgres` | |
 | `DB_USER` | `postgres` | |
 | `DB_PASSWORD` | empty | |
 | `DB_HOST` | `localhost` | |
 | `DB_PORT` | `5432` | |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated. |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated full origins **with scheme** (unlike `ALLOWED_HOSTS`). |
 | `JUDGE0_API_KEY` | empty | Sent as `X-RapidAPI-Key`. |
 | `JUDGE0_API_HOST` | empty | RapidAPI host for Judge0, used to build the request URLs. |
 | `FRONTEND_URL` | `http://localhost:5173` | Base URL of the client, used to build password-reset links. |

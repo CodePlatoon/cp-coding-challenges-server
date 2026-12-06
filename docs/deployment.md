@@ -57,8 +57,9 @@ Also set:
 
 - `SECRET_KEY` to a real secret. The fallback is an insecure dev key.
 - `DEBUG=False`
-- `ALLOWED_HOSTS` to your domain(s).
-- `CORS_ALLOWED_ORIGINS` to the deployed frontend origin(s).
+- `ALLOWED_HOSTS` to bare host names only: no scheme, no port, no spaces, comma-separated (for example `<api-domain>`, plus the Elastic IP if the API is called by IP directly). A wrong value makes every request fail with `DisallowedHost` (400).
+- `CORS_ALLOWED_ORIGINS` to the deployed frontend origin(s). Unlike `ALLOWED_HOSTS`, these are full origins with scheme, for example `https://<vercel-prod-domain>`.
+- The email settings from the next section.
 - `JUDGE0_API_KEY` and `JUDGE0_API_HOST`.
 - `HS_SERVICE_KEY`. Without it the container won't start, and `migrate` fails too. Use the key for the production HubSpot portal, with contacts read and write scopes.
 
@@ -70,6 +71,50 @@ flowchart TD
     D --> E["docker run -p 8000:8000"]
     E --> F["Smoke test: register with a<br/>known HubSpot contact email"]
 ```
+
+## Production email (Google Workspace SMTP relay)
+
+Password-reset emails go through the Google Workspace relay `smtp-relay.gmail.com:587`. It is allowlisted by the EC2 Elastic IP and uses no SMTP authentication.
+
+```bash
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp-relay.gmail.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=True            # must be exactly "True"
+EMAIL_HOST_USER=              # empty: Django skips login when the user is empty
+EMAIL_HOST_PASSWORD=
+EMAIL_TIMEOUT=10
+DEFAULT_FROM_EMAIL=Code Platoon <noreply@codeplatoon.org>
+FRONTEND_URL=https://<vercel-prod-domain>
+```
+
+`DEFAULT_FROM_EMAIL` must be an `@codeplatoon.org` address. If it is empty, Django falls back to `webmaster@localhost`, which the relay rejects.
+
+Prerequisites:
+
+- In Google Admin, under Gmail, then Routing, then SMTP relay: allowed senders = "Only addresses in my domains", IP allowlist = the Elastic IP, and require TLS.
+- The EC2 security group must allow outbound port 587. AWS blocks port 25.
+
+Smoke test:
+
+```bash
+docker run --env-file .env <image> python manage.py sendtestemail <external-inbox>
+```
+
+Open the received message, choose "Show original", and check that SPF and DMARC show PASS.
+
+Troubleshooting:
+
+- `421 ... EHLO` error: run the container with `--hostname <api-fqdn>`.
+- Rejected message: the Elastic IP is not in the relay allowlist, or the From address is not on the domain.
+- A failed send is logged by `core.views` (`logger.exception`) and the API still returns 200, so check the container logs.
+- Local runs cannot use the relay (it is IP-allowlisted), so development uses the console backend. See [setup.md](setup.md).
+
+### DNS and deliverability status
+
+- `codeplatoon.org` DNS is hosted at GoDaddy, not Route 53. Email authentication records go in GoDaddy. The Route 53 zone only holds the app hostname.
+- SPF already includes `_spf.google.com` and a DMARC record with `p=none` exists, so mail passes SPF and DMARC.
+- **DKIM is not active yet.** It is deferred until someone has GoDaddy access. To enable it, add the TXT record `google._domainkey` with the value from Google Admin, under Authenticate email, then click Start authentication. Until then deliverability is somewhat weaker.
 
 ## Known gaps
 
