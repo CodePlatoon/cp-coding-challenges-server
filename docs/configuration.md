@@ -53,6 +53,8 @@ REST_FRAMEWORK = {
 
 Every view requires a valid JWT unless it sets `permission_classes = [AllowAny]`. `RegisterView`, `PasswordResetRequestView` and `PasswordResetConfirmView` do (and also set `authentication_classes = []`). The login and refresh views are simplejwt's own, and they are public because simplejwt's `TokenObtainPairView` and `TokenRefreshView` set `AllowAny` themselves.
 
+Throttling is configured per view (there are no global throttle classes). Rates come from `REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']`, and `NUM_PROXIES` from the environment. See the next two sections.
+
 ## JWT (simplejwt)
 
 | Setting | Value |
@@ -76,9 +78,27 @@ Every view requires a valid JWT unless it sets `permission_classes = [AllowAny]`
 
 For real delivery set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` plus the SMTP variables. The production values (Google Workspace SMTP relay, no auth) and the DNS status are in [deployment.md](deployment.md#production-email-google-workspace-smtp-relay).
 
+## Cache and throttling
+
+| Env var | Default | Purpose |
+|---|---|---|
+| `CACHE_BACKEND` | `db` | `db` = Django `DatabaseCache` on the existing Postgres, table `django_cache` (shared by all workers and containers; run `python manage.py createcachetable`). `locmem` = per-process memory (local dev only; counters are not shared). |
+| `NUM_PROXIES` | unset (= `0`) | Number of trusted reverse proxies in front of the app. Unset or `0` uses only `REMOTE_ADDR` and ignores `X-Forwarded-For` (never `None`, which keys on the client-sent header and is bypassable). Use `1` behind nginx/Caddy on the host. DRF then uses the last `X-Forwarded-For` hop, so client-supplied leading entries cannot change the bucket. |
+| `THROTTLE_PASSWORD_RESET` | `5/hour` | per IP |
+| `THROTTLE_PASSWORD_RESET_EMAIL` | `3/hour` | per sha256(normalized email) |
+| `THROTTLE_PASSWORD_RESET_CONFIRM` | `10/hour` | per IP |
+| `THROTTLE_LOGIN` | `10/min` | per IP |
+| `THROTTLE_REGISTER` | `10/hour` | per IP |
+| `THROTTLE_REFRESH` | `30/min` | per IP |
+| `THROTTLE_CODE_RUN` | `10/min` | per user |
+| `GUNICORN_WORKERS` | `3` | read by the Dockerfile `CMD` |
+| `GUNICORN_TIMEOUT` | `60` | seconds, read by the Dockerfile `CMD` |
+
+Rates use DRF syntax (`N/sec|min|hour|day`). If the `django_cache` table is missing, throttled endpoints (and `/run/`) return 500. The run-result cache uses the same backend. Both cache backends set `MAX_ENTRIES` to 50000 (Django's default of 300 culls alphabetically and would evict run results and throttle counters early). See [conventions-and-caveats.md](conventions-and-caveats.md).
+
 ## CORS
 
-`CORS_ALLOWED_ORIGINS` comes from the comma-separated env var (default `http://localhost:5173`).
+`CORS_ALLOWED_ORIGINS` comes from the comma-separated env var (default `http://localhost:5173`). `CORS_EXPOSE_HEADERS = ['Retry-After']` lets the browser read the throttle header on cross-origin calls.
 
 ## External services
 

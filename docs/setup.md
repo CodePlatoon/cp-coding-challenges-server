@@ -14,6 +14,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 python manage.py migrate
+python manage.py createcachetable    # django_cache table (throttles, run cache)
 python manage.py seed_challenges     # required before any user can register
 python manage.py runserver
 ```
@@ -38,7 +39,7 @@ python manage.py test                                  # all tests
 python manage.py test core.tests.ClassName.test_name   # a single test
 ```
 
-`core/tests.py` covers the password-reset endpoints and a login smoke test. Tests need PostgreSQL (Django creates `test_<DB_NAME>`) and `HS_SERVICE_KEY` set, because `core/hub_spot.py` raises at import. They make no HubSpot, Judge0 or SMTP calls: the test runner uses the in-memory mail backend, and the email dispatch is patched to run inline. If a run fails with "database test_postgres is being accessed by other users", close the other session or use `--keepdb`.
+`core/tests.py` covers password reset, session revocation, throttling and the run-result cache. Every test class clears the cache first (`CacheClearMixin`), and Django creates the `django_cache` table in the test database automatically. Tests need PostgreSQL (Django creates `test_<DB_NAME>`) and `HS_SERVICE_KEY` set, because `core/hub_spot.py` raises at import. They make no HubSpot, Judge0 or SMTP calls: the test runner uses the in-memory mail backend, and the email dispatch is patched to run inline. If a run fails with "database test_postgres is being accessed by other users", close the other session or use `--keepdb`.
 
 ## Trying the password-reset flow locally
 
@@ -77,6 +78,10 @@ Loaded from `.env` at the project root by `python-dotenv` (`api_proj/settings.py
 | `EMAIL_USE_TLS` | `False` | The string `"True"` enables it. |
 | `EMAIL_TIMEOUT` | `10` | SMTP socket timeout in seconds. |
 | `DEFAULT_FROM_EMAIL` | `webmaster@localhost` | Sender of reset emails. |
+| `CACHE_BACKEND` | `db` | `db` (shared `django_cache` table) or `locmem`. |
+| `NUM_PROXIES` | unset (= `0`, `REMOTE_ADDR` only) | Trusted proxy count for client-IP detection (production behind nginx: `1`). |
+| `THROTTLE_<SCOPE>` | see [configuration.md](configuration.md) | Per-scope rate overrides, e.g. `THROTTLE_LOGIN=10/min`. |
+| `GUNICORN_WORKERS` / `GUNICORN_TIMEOUT` | `3` / `60` | Docker image only. |
 | `HS_SERVICE_KEY` | **none (required)** | HubSpot private-app token, sent as `Authorization: Bearer ...`. `core/hub_spot.py` raises `Exception("HS SERVICE KEY is currently missing")` at import if it is unset, which stops `runserver`, gunicorn and `manage.py` commands such as `migrate`. |
 
 `core/judge0.py` and `core/hub_spot.py` read their variables with `os.environ` when the module is imported. `.env` is loaded earlier, in settings, so this works. Changing them requires a restart. See [code-execution.md](code-execution.md) and [hubspot.md](hubspot.md).

@@ -12,6 +12,7 @@ Django 6 + Django REST Framework backend for a coding-challenge application flow
 source .venv/bin/activate
 pip install -r requirements.txt
 python manage.py migrate
+python manage.py createcachetable       # django_cache table (throttles + run cache)
 python manage.py seed_challenges        # required before any user can register (needs >= 3 challenges)
 python manage.py runserver
 python manage.py test                    # all tests (core/tests.py covers password reset; needs HS_SERVICE_KEY set)
@@ -19,7 +20,7 @@ python manage.py test core.tests.ClassName.test_name   # single test
 docker build -t server . && docker run -p 8000:8000 --env-file .env server   # gunicorn api_proj.wsgi
 ```
 
-Config comes from `.env` (see `.env.example`): `SECRET_KEY`, `DEBUG`, `DB_*`, `JUDGE0_API_KEY`, `JUDGE0_API_HOST`, `HS_SERVICE_KEY` (required — `core/hub_spot.py` raises at import without it), `CORS_ALLOWED_ORIGINS` (comma-separated), password-reset/email settings (`FRONTEND_URL` default `http://localhost:5173`, `EMAIL_BACKEND` default console backend, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `EMAIL_TIMEOUT` (default 10), `DEFAULT_FROM_EMAIL`; `PASSWORD_RESET_TIMEOUT` is fixed at 3600 in settings), and optionally `ALLOWED_HOSTS`. The database is PostgreSQL only (no SQLite fallback), defaulting to `postgres@localhost:5432`.
+Config comes from `.env` (see `.env.example`): `SECRET_KEY`, `DEBUG`, `DB_*`, `JUDGE0_API_KEY`, `JUDGE0_API_HOST`, `HS_SERVICE_KEY` (required — `core/hub_spot.py` raises at import without it), `CORS_ALLOWED_ORIGINS` (comma-separated), password-reset/email settings (`FRONTEND_URL` default `http://localhost:5173`, `EMAIL_BACKEND` default console backend, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `EMAIL_TIMEOUT` (default 10), `DEFAULT_FROM_EMAIL`; `PASSWORD_RESET_TIMEOUT` is fixed at 3600 in settings), `CACHE_BACKEND` (`db` default | `locmem`), `NUM_PROXIES` (unset = 0, REMOTE_ADDR only; production behind nginx 1), `THROTTLE_PASSWORD_RESET`, `THROTTLE_PASSWORD_RESET_EMAIL`, `THROTTLE_PASSWORD_RESET_CONFIRM`, `THROTTLE_LOGIN`, `THROTTLE_REGISTER`, `THROTTLE_REFRESH`, `THROTTLE_CODE_RUN` (DRF rate strings), `GUNICORN_WORKERS` (3), `GUNICORN_TIMEOUT` (60), and optionally `ALLOWED_HOSTS`. The database is PostgreSQL only (no SQLite fallback), defaulting to `postgres@localhost:5432`.
 
 ## Architecture
 
@@ -43,4 +44,5 @@ Applicants must already be HubSpot contacts. `RegisterSerializer.validate_email`
 - `CodingChallengeSerializer` intentionally omits `tests` — never expose test code to the client.
 - `passed` only ever flips False → True; a later failing run does not revert it.
 - `UserCompleteView` requires all 3 assigned challenges to be passed before setting `user.completed`.
+- Throttles are per view (`core/throttles.py`, rates in settings); `/run/` caches completed user-code results for 24h and never caches 502/504 or Judge0-side errors.
 - Judge0 errors map to HTTP 504 (timeout) / 502 (connection); stderr is trimmed by `clean_stderr` in `views.py`.

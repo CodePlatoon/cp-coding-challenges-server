@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN pip install gunicorn
 COPY . .
 EXPOSE 8000
-CMD ["gunicorn", "api_proj.wsgi", "--bind", "0.0.0.0:8000"]
+CMD gunicorn api_proj.wsgi --bind 0.0.0.0:8000 --workers ${GUNICORN_WORKERS:-3} --timeout ${GUNICORN_TIMEOUT:-60}
 ```
 
 `requirements.txt` is copied and installed before the rest of the source, so the dependency layer is cached until the requirements change. `gunicorn` is installed separately and is not listed in `requirements.txt`.
@@ -21,8 +21,10 @@ CMD ["gunicorn", "api_proj.wsgi", "--bind", "0.0.0.0:8000"]
 
 ```bash
 docker build -t server .
-docker run -p 8000:8000 --env-file .env server
+docker run -p 127.0.0.1:8000:8000 --env-file .env server
 ```
+
+Publish the port only on `127.0.0.1` (or block 8000 in the security group) so clients can only reach the app through nginx. Otherwise they can hit gunicorn directly and spoof `X-Forwarded-For` to dodge the IP throttles.
 
 The container reads its configuration from the environment (`--env-file .env`). See [setup.md](setup.md) for the variables. `DB_HOST` must point at a PostgreSQL instance the container can reach. `localhost` inside the container is the container itself.
 
@@ -48,10 +50,13 @@ The image does **not** run migrations or seeding. Run them against the productio
 
 ```bash
 python manage.py migrate
+python manage.py createcachetable   # django_cache table for throttles and the run cache
 python manage.py seed_challenges
 ```
 
-You can do this with `docker run --env-file .env server python manage.py migrate` (and likewise for `seed_challenges`).
+Run `createcachetable` in every environment, next to `migrate`. If `django_cache` is missing, throttled endpoints return 500.
+
+You can do this with `docker run --env-file .env server python manage.py migrate` (and likewise for `createcachetable` and `seed_challenges`).
 
 Also set:
 
@@ -59,6 +64,7 @@ Also set:
 - `DEBUG=False`
 - `ALLOWED_HOSTS` to bare host names only: no scheme, no port, no spaces, comma-separated (for example `<api-domain>`, plus the Elastic IP if the API is called by IP directly). A wrong value makes every request fail with `DisallowedHost` (400).
 - `CORS_ALLOWED_ORIGINS` to the deployed frontend origin(s). Unlike `ALLOWED_HOSTS`, these are full origins with scheme, for example `https://<vercel-prod-domain>`.
+- `NUM_PROXIES=1` (nginx/Caddy on the host). The proxy must send `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (nginx) so the last hop is the real client IP. If the proxy sends no `X-Forwarded-For`, DRF falls back to `REMOTE_ADDR` (the docker bridge or nginx IP) and all clients share one bucket. Optionally tune `THROTTLE_*`, `GUNICORN_WORKERS` and `GUNICORN_TIMEOUT` (see [configuration.md](configuration.md)).
 - The email settings from the next section.
 - `JUDGE0_API_KEY` and `JUDGE0_API_HOST`.
 - `HS_SERVICE_KEY`. Without it the container won't start, and `migrate` fails too. Use the key for the production HubSpot portal, with contacts read and write scopes.
@@ -119,6 +125,6 @@ Troubleshooting:
 ## Known gaps
 
 - No `STATIC_ROOT` or static file serving (such as WhiteNoise) is configured, so `/admin/` renders without its static assets when run under gunicorn.
-- gunicorn runs with its default settings (a single sync worker). Because `RunCodeView` blocks for up to about 15 s while it polls Judge0, plus up to 10 s per synchronous HubSpot call, concurrent requests will queue behind each other. Consider adding `--workers` or `--threads`.
+- gunicorn runs 3 sync workers by default (`GUNICORN_WORKERS`). Because `RunCodeView` blocks for up to about 15 s while it polls Judge0, plus up to 10 s per synchronous HubSpot call, concurrent requests will queue behind each other. Consider raising the worker count or adding `--threads`.
 - HubSpot failure warnings only go to stderr (no `LOGGING` config), so make sure container logs are kept somewhere you can search them.
 - There is no `.dockerignore` in the repository, so `COPY . .` copies anything in the build context, which can include `.env` and `.venv`.

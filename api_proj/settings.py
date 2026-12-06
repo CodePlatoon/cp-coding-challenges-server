@@ -83,6 +83,34 @@ STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 CORS_ALLOWED_ORIGINS = os.environ.get('CORS_ALLOWED_ORIGINS', 'http://localhost:5173').split(',')
+# Let the browser read Retry-After on 429 responses from cross-origin calls.
+CORS_EXPOSE_HEADERS = ['Retry-After']
+
+# Shared cache (throttle counters, run-result cache). 'db' uses the
+# django_cache table (run `manage.py createcachetable`); 'locmem' is per-process.
+if (os.environ.get('CACHE_BACKEND') or 'db') == 'locmem':
+    CACHES = {'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'OPTIONS': {'MAX_ENTRIES': 50000},
+    }}
+else:
+    CACHES = {'default': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'django_cache',
+        # Default is 300 with alphabetical culling, which would evict run
+        # results and throttle counters early.
+        'OPTIONS': {'MAX_ENTRIES': 50000},
+    }}
+
+THROTTLE_DEFAULTS = {
+    'password_reset': '5/hour',
+    'password_reset_email': '3/hour',
+    'password_reset_confirm': '10/hour',
+    'login': '10/min',
+    'register': '10/hour',
+    'refresh': '30/min',
+    'code_run': '10/min',
+}
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
@@ -91,6 +119,16 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
+    # Throttles are attached per view; there are no global throttle classes.
+    'DEFAULT_THROTTLE_RATES': {
+        scope: os.environ.get(f'THROTTLE_{scope.upper()}') or rate
+        for scope, rate in THROTTLE_DEFAULTS.items()
+    },
+    # Number of trusted reverse proxies in front of the app (1 = nginx/Caddy).
+    # 0 (default) = use REMOTE_ADDR only and ignore X-Forwarded-For. Do NOT use
+    # None: DRF then keys on the whole client-sent X-Forwarded-For header,
+    # which any client can randomize to bypass the IP throttles.
+    'NUM_PROXIES': int(os.environ.get('NUM_PROXIES') or 0),
 }
 
 SIMPLE_JWT = {

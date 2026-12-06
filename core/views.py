@@ -1,8 +1,10 @@
+import hashlib
 import logging
 import random
 from concurrent.futures import ThreadPoolExecutor
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import transaction
@@ -15,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from rest_framework.generics import get_object_or_404
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from .models import User, CodingChallenge, SelectedChallenge
@@ -25,8 +28,30 @@ from .serializers import (
     PasswordResetConfirmSerializer,
 )
 from .hub_spot import update_contact
+from .throttles import PasswordResetEmailThrottle, ScopedRateThrottle
 
 logger = logging.getLogger(__name__)
+
+RUN_CACHE_TTL = 24 * 60 * 60  # seconds
+# Judge0 statuses that reflect the user's code (deterministic): 3 Accepted,
+# 4 Wrong Answer, 6 Compilation Error, 7-12 Runtime Errors. Anything else
+# (5 Time Limit Exceeded, 13 Internal Error, 14 Exec Format Error, ...) may be
+# load- or infrastructure-dependent and is never cached.
+CACHEABLE_STATUS_IDS = frozenset({3, 4, 6, 7, 8, 9, 10, 11, 12})
+
+
+class ThrottledTokenObtainPairView(TokenObtainPairView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'login'
+
+
+class ThrottledTokenRefreshView(TokenRefreshView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'refresh'
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def sync_hubspot(user, properties: dict) -> None:
@@ -52,6 +77,8 @@ def clean_stderr(stderr: str) -> str:
 
 
 class RegisterView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'register'
     # No authentication: a stale Bearer header must not turn into a 401.
     authentication_classes = []
     permission_classes = [AllowAny]
@@ -129,6 +156,8 @@ def dispatch_password_reset_email(email: str, link: str) -> None:
 
 
 class PasswordResetRequestView(APIView):
+    throttle_classes = [ScopedRateThrottle, PasswordResetEmailThrottle]
+    throttle_scope = 'password_reset'
     # No authentication: a stale Bearer header must not turn into a 401.
     authentication_classes = []
     permission_classes = [AllowAny]
@@ -156,6 +185,8 @@ class PasswordResetRequestView(APIView):
 
 
 class PasswordResetConfirmView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'password_reset_confirm'
     authentication_classes = []
     permission_classes = [AllowAny]
 
@@ -214,6 +245,9 @@ class SaveSubmissionView(APIView):
 
 
 class RunCodeView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'code_run'
+
     def post(self, request, pk):
         from . import judge0  # local import enforces Judge0-only-in-run-view rule
 
@@ -232,20 +266,39 @@ class RunCodeView(APIView):
         selected.submission = user_code
         selected.save(update_fields=['submission'])
 
+        tests = selected.challenge.tests or {}
+        cache_key = 'run:{}:{}:{}'.format(
+            selected.id, _sha256(user_code), _sha256(tests.get('test_code', '')),
+        )
         try:
-            source = judge0.build_source(user_code, selected.challenge.tests)
-            token = judge0.submit_to_judge0(source)
-            result = judge0.poll_result(token)
-        except TimeoutError:
-            return Response(
-                {'detail': 'Code execution timed out. Please try again.'},
-                status=status.HTTP_504_GATEWAY_TIMEOUT,
-            )
-        except ConnectionError as e:
-            return Response(
-                {'detail': str(e)},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+            result = cache.get(cache_key)
+        except Exception:
+            logger.warning("Run cache read failed", exc_info=True)
+            result = None
+        if result is None:
+            try:
+                source = judge0.build_source(user_code, tests)
+                token = judge0.submit_to_judge0(source)
+                result = judge0.poll_result(token)
+            except TimeoutError:
+                return Response(
+                    {'detail': 'Code execution timed out. Please try again.'},
+                    status=status.HTTP_504_GATEWAY_TIMEOUT,
+                )
+            except ConnectionError as e:
+                return Response(
+                    {'detail': str(e)},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
+            if result.get('status_id') in CACHEABLE_STATUS_IDS:
+                try:
+                    cache.set(cache_key, {
+                        'passed': result['passed'],
+                        'stdout': result['stdout'],
+                        'stderr': result['stderr'],
+                    }, RUN_CACHE_TTL)
+                except Exception:
+                    logger.warning("Run cache write failed", exc_info=True)
 
         # Only mark passed=True, never revert to False once passed
         if result['passed'] and not selected.passed:
