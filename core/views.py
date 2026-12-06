@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
+from django.db import transaction
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -14,6 +15,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from rest_framework.generics import get_object_or_404
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from .models import User, CodingChallenge, SelectedChallenge
 from .serializers import (
@@ -50,6 +52,8 @@ def clean_stderr(stderr: str) -> str:
 
 
 class RegisterView(APIView):
+    # No authentication: a stale Bearer header must not turn into a 401.
+    authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -172,8 +176,15 @@ class PasswordResetConfirmView(APIView):
         if not user.is_active or not default_token_generator.check_token(user, data['token']):
             return invalid
 
-        user.set_password(data['password'])
-        user.save()
+        with transaction.atomic():
+            user.set_password(data['password'])
+            user.save()
+            # Sign out every existing session. Already-issued access tokens
+            # stay valid until they expire (<= 60 min).
+            BlacklistedToken.objects.bulk_create(
+                [BlacklistedToken(token=t) for t in OutstandingToken.objects.filter(user=user)],
+                ignore_conflicts=True,
+            )
         return Response({'detail': 'Your password has been reset.'}, status=status.HTTP_200_OK)
 
 

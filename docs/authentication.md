@@ -97,9 +97,13 @@ sequenceDiagram
     FE->>U: redirect to /auth
 ```
 
-Both views set `authentication_classes = []`, so a stale or invalid `Authorization: Bearer` header is ignored instead of causing a 401. (`RegisterView` still uses the global JWT authentication and has this latent issue.)
+`RegisterView` and both reset views set `authentication_classes = []`, so a stale or invalid `Authorization: Bearer` header is ignored instead of causing a 401.
 
-Issued JWTs (refresh tokens last 7 days) are not revoked on reset.
+### Session revocation on reset
+
+`rest_framework_simplejwt.token_blacklist` is installed. Every refresh token issued by login, registration (`RefreshToken.for_user`) and refresh gets an `OutstandingToken` row. On a successful confirm, inside one `transaction.atomic()` with the password change, every `OutstandingToken` of that user is added to `BlacklistedToken`. `/api/auth/refresh/` then returns 401 for those refresh tokens, so every existing session is signed out once its access token expires.
+
+**Access-token window:** access tokens are stateless and are not blacklisted, so already-issued access tokens keep working until they expire (at most 60 minutes). Logging in again after the reset issues fresh, working tokens.
 
 ## Authorization model
 

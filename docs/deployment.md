@@ -44,7 +44,7 @@ The container needs outbound HTTPS access to both RapidAPI and `api.hubapi.com`.
 
 ## First-deploy checklist
 
-The image does **not** run migrations or seeding. Run them against the production database before the first registration. Existing deployments must also apply `0003_user_hubspot_id` before the HubSpot-enabled code goes live.
+The image does **not** run migrations or seeding. Run them against the production database before the first registration. Existing deployments must also apply `0003_user_hubspot_id` before the HubSpot-enabled code goes live. Deployments that predate password reset must run `migrate` before the new code serves traffic, to create the `token_blacklist` tables (simplejwt's migrations). Without them, login, registration and refresh fail with a database error. The image does not run `migrate` automatically, so the deployer must run it. Password-reset revocation only covers refresh tokens issued after this migration is applied. Older ones stay valid until they expire, within 7 days. Optionally schedule `python manage.py flushexpiredtokens` to prune expired tokens.
 
 ```bash
 python manage.py migrate

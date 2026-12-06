@@ -136,7 +136,7 @@ Request:
 | 400 | `{ "password": ["Ensure this field has at least 8 characters."] }` (or required) |
 | 400 | `{ "uid": ["This field is required."] }` / `{ "token": [...] }` when missing |
 
-The password rule is the same as registration (min 8, no Django validators). Existing refresh and access tokens are not revoked.
+The password rule is the same as registration (min 8, no Django validators). **Side effect on 200:** all of the user's outstanding refresh tokens are blacklisted (in the same transaction as the password change), so `/api/auth/refresh/` returns 401 for them. Already-issued access tokens keep working until they expire (at most 60 minutes).
 
 ## GET `/api/challenges/`
 

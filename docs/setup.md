@@ -18,7 +18,7 @@ python manage.py seed_challenges     # required before any user can register
 python manage.py runserver
 ```
 
-`seed_challenges` is idempotent, so it is safe to run more than once. Registration needs at least 3 challenges in the database.
+`migrate` also creates the simplejwt token-blacklist tables (`token_blacklist` app), needed for refresh-token revocation on password reset. `seed_challenges` is idempotent, so it is safe to run more than once. Registration needs at least 3 challenges in the database.
 
 ```mermaid
 flowchart LR

@@ -8,6 +8,7 @@ Django contrib apps (admin, auth, contenttypes, sessions, messages, staticfiles)
 
 - `rest_framework`
 - `corsheaders`
+- `rest_framework_simplejwt.token_blacklist`: tracks issued refresh tokens (`OutstandingToken`) and revoked ones (`BlacklistedToken`). Its migrations ship with simplejwt and must be applied with `migrate`. The tables grow with every login, so periodically run `python manage.py flushexpiredtokens` to delete expired rows (e.g. from cron).
 - `core`, the project's only app
 
 ## Middleware order
@@ -50,7 +51,7 @@ REST_FRAMEWORK = {
 }
 ```
 
-Every view requires a valid JWT unless it sets `permission_classes = [AllowAny]`. `RegisterView`, `PasswordResetRequestView` and `PasswordResetConfirmView` do. The login and refresh views are simplejwt's own, and they are public because simplejwt's `TokenObtainPairView` and `TokenRefreshView` set `AllowAny` themselves.
+Every view requires a valid JWT unless it sets `permission_classes = [AllowAny]`. `RegisterView`, `PasswordResetRequestView` and `PasswordResetConfirmView` do (and also set `authentication_classes = []`). The login and refresh views are simplejwt's own, and they are public because simplejwt's `TokenObtainPairView` and `TokenRefreshView` set `AllowAny` themselves.
 
 ## JWT (simplejwt)
 

@@ -23,7 +23,7 @@ Config comes from `.env` (see `.env.example`): `SECRET_KEY`, `DEBUG`, `DB_*`, `J
 
 ## Architecture
 
-- `api_proj/` — project settings and URL routing. All routes are under `api/` (auth, challenges, user/complete). Auth is JWT via simplejwt (Bearer); `IsAuthenticated` is the global default, so public views must opt out with `AllowAny`.
+- `api_proj/` — project settings and URL routing. All routes are under `api/` (auth, challenges, user/complete). Auth is JWT via simplejwt (Bearer); the `token_blacklist` app is installed and a password reset blacklists the user's refresh tokens (run `migrate`, and `flushexpiredtokens` periodically); `IsAuthenticated` is the global default, so public views must opt out with `AllowAny`.
 - `core/` — the single app. Custom `User` (`AUTH_USER_MODEL = core.User`, email as login, UUID pk). All models use UUID primary keys.
 - Data model: `CodingChallenge` (lesson, `tests` JSON, starter template, `order`) → `SelectedChallenge` (per-applicant assignment holding `submission` and `passed`; unique per applicant/challenge). Registration creates 3 random `SelectedChallenge` rows seeded with `init_temp`.
 - Challenge IDs in URLs (`/challenges/<uuid>/save|run/`) are `SelectedChallenge` ids, not `CodingChallenge` ids, and lookups are scoped to `request.user`.

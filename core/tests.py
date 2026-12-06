@@ -8,7 +8,9 @@ from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from .models import User
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+
+from .models import User, CodingChallenge
 from . import views
 
 GENERIC_DETAIL = "If an account exists for that email, a reset link has been sent."
@@ -196,3 +198,77 @@ class PasswordResetConfirmTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn('access', r.json())
         self.assertEqual(self.login('wrong-password').status_code, 401)
+
+
+class RegisterAuthTests(TestCase):
+    def test_register_ignores_stale_bearer(self):
+        for i in range(3):
+            CodingChallenge.objects.create(
+                mini_lesson='l', init_temp='t', tests={'test_code': ''}, order=i)
+        with mock.patch('core.serializers.get_contact_id_by_email', return_value=123), \
+                mock.patch.object(views, 'update_contact', return_value=True):
+            r = self.client.post(reverse('register'),
+                                 {'email': 'new@example.com', 'password': 'password123'},
+                                 content_type='application/json',
+                                 HTTP_AUTHORIZATION='Bearer garbage')
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(set(r.json()), {'access', 'refresh'})
+        self.assertEqual(OutstandingToken.objects.filter(user__email='new@example.com').count(), 1)
+
+
+class SessionRevocationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(email='jane@example.com', password='oldpassword1')
+
+    def login(self, password='oldpassword1'):
+        r = self.client.post(reverse('token_obtain_pair'),
+                             {'email': 'jane@example.com', 'password': password},
+                             content_type='application/json')
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def refresh(self, token):
+        return self.client.post(reverse('token_refresh'), {'refresh': token},
+                                content_type='application/json')
+
+    def reset(self, password='newpassword1'):
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = default_token_generator.make_token(self.user)
+        return self.client.post(reverse('password_reset_confirm'),
+                                {'uid': uid, 'token': token, 'password': password},
+                                content_type='application/json')
+
+    def test_refresh_unchanged_without_reset(self):
+        tokens = self.login()
+        self.assertEqual(OutstandingToken.objects.filter(user=self.user).count(), 1)
+        r = self.refresh(tokens['refresh'])
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('access', r.json())
+
+    def test_reset_revokes_all_sessions(self):
+        a, b = self.login(), self.login()
+        self.assertEqual(self.refresh(a['refresh']).status_code, 200)
+        self.assertEqual(self.reset().status_code, 200)
+        self.assertEqual(self.refresh(a['refresh']).status_code, 401)
+        self.assertEqual(self.refresh(b['refresh']).status_code, 401)
+
+    def test_login_after_reset_works(self):
+        self.login()
+        self.reset()
+        fresh = self.login('newpassword1')
+        self.assertEqual(self.refresh(fresh['refresh']).status_code, 200)
+
+    def test_registration_token_revoked_on_reset(self):
+        for i in range(3):
+            CodingChallenge.objects.create(
+                mini_lesson='l', init_temp='t', tests={'test_code': ''}, order=i)
+        with mock.patch('core.serializers.get_contact_id_by_email', return_value=1), \
+                mock.patch.object(views, 'update_contact', return_value=True):
+            r = self.client.post(reverse('register'),
+                                 {'email': 'reg@example.com', 'password': 'password123'},
+                                 content_type='application/json')
+        refresh = r.json()['refresh']
+        self.assertEqual(self.refresh(refresh).status_code, 200)
+        self.user = User.objects.get(email='reg@example.com')
+        self.assertEqual(self.reset().status_code, 200)
+        self.assertEqual(self.refresh(refresh).status_code, 401)
