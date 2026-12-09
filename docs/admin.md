@@ -24,4 +24,4 @@ Notes:
 - The admin exposes `CodingChallenge.tests`, so staff can see and edit the test code. Only the public API hides it.
 - The admin is the supported way to edit an already-seeded challenge (see [challenges-and-seeding.md](challenges-and-seeding.md)).
 - **`hubspot_id` isn't shown in the `User` admin.** It's missing from both `list_display` and `fieldsets`, so staff can't see or edit a user's HubSpot link in the admin. Use `python manage.py shell` for now, or add `hubspot_id` to `UserAdmin` (see [hubspot.md](hubspot.md)).
-- `STATIC_ROOT` isn't set, so the admin's CSS and JS won't be served by gunicorn in the Docker image. See [deployment.md](deployment.md).
+- `STATIC_ROOT` isn't set, so the admin's CSS and JS won't be served by gunicorn (EC2 or Docker). See [deployment.md](deployment.md).

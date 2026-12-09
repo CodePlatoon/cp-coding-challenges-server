@@ -37,7 +37,7 @@ journey
 | CRM | HubSpot CRM Contacts API (`requests`) |
 | CORS | `django-cors-headers` |
 | Config | `python-dotenv` (`.env`) |
-| Serving | gunicorn in Docker (`python:3.14-slim-trixie`) |
+| Serving | gunicorn under systemd on EC2 (venv) behind nginx + Certbot; Docker image (`python:3.14-slim-trixie`) as the alternative |
 
 ## Documentation map
 
@@ -52,7 +52,7 @@ journey
 | HubSpot CRM sync (registration gate, contact properties) | [hubspot.md](docs/hubspot.md) | `core/hub_spot.py`, `core/serializers.py` (`RegisterSerializer.validate_email`), `core/views.py` (`sync_hubspot`) |
 | Challenge content and seeding | [challenges-and-seeding.md](docs/challenges-and-seeding.md) | `core/management/commands/seed_challenges.py` |
 | Django admin | [admin.md](docs/admin.md) | `core/admin.py` |
-| Docker and deployment | [deployment.md](docs/deployment.md) | `Dockerfile`, `api_proj/wsgi.py` |
+| Deployment (EC2 and Docker) | [deployment.md](docs/deployment.md) | `Dockerfile`, `api_proj/wsgi.py` |
 | Design rules, invariants and known gaps | [conventions-and-caveats.md](docs/conventions-and-caveats.md) | `CLAUDE.md`, `core/views.py`, `core/serializers.py` |
 
 ## Repository layout

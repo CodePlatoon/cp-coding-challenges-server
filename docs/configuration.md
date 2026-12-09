@@ -91,8 +91,8 @@ For real delivery set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
 | `THROTTLE_REGISTER` | `10/hour` | per IP |
 | `THROTTLE_REFRESH` | `30/min` | per IP |
 | `THROTTLE_CODE_RUN` | `10/min` | per user |
-| `GUNICORN_WORKERS` | `3` | read by the Dockerfile `CMD` |
-| `GUNICORN_TIMEOUT` | `60` | seconds, read by the Dockerfile `CMD` |
+| `GUNICORN_WORKERS` | `3` | read by the Dockerfile `CMD` only (on EC2 set `--workers` in the systemd unit) |
+| `GUNICORN_TIMEOUT` | `60` | seconds, read by the Dockerfile `CMD` only (on EC2 set `--timeout` in the systemd unit) |
 
 Rates use DRF syntax (`N/sec|min|hour|day`). If the `django_cache` table is missing, throttled endpoints (and `/run/`) return 500. The run-result cache uses the same backend. Both cache backends set `MAX_ENTRIES` to 50000 (Django's default of 300 culls alphabetically and would evict run results and throttle counters early). See [conventions-and-caveats.md](conventions-and-caveats.md).
 
@@ -126,6 +126,6 @@ No `LOGGING` setting is configured. The HubSpot failure warnings from the `core.
 
 ## Entry points
 
-- `api_proj/wsgi.py`: used by gunicorn in the Docker image.
+- `api_proj/wsgi.py`: used by gunicorn (systemd service on EC2, or the Docker image).
 - `api_proj/asgi.py`: standard Django ASGI entry. It is unused by the shipped Dockerfile.
 - `manage.py`: management CLI.

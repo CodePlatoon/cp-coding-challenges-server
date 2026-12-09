@@ -81,7 +81,7 @@ Loaded from `.env` at the project root by `python-dotenv` (`api_proj/settings.py
 | `CACHE_BACKEND` | `db` | `db` (shared `django_cache` table) or `locmem`. |
 | `NUM_PROXIES` | unset (= `0`, `REMOTE_ADDR` only) | Trusted proxy count for client-IP detection (production behind nginx: `1`). |
 | `THROTTLE_<SCOPE>` | see [configuration.md](configuration.md) | Per-scope rate overrides, e.g. `THROTTLE_LOGIN=10/min`. |
-| `GUNICORN_WORKERS` / `GUNICORN_TIMEOUT` | `3` / `60` | Docker image only. |
+| `GUNICORN_WORKERS` / `GUNICORN_TIMEOUT` | `3` / `60` | Docker image only. On EC2 set `--workers` / `--timeout` in the systemd unit. |
 | `HS_SERVICE_KEY` | **none (required)** | HubSpot private-app token, sent as `Authorization: Bearer ...`. `core/hub_spot.py` raises `Exception("HS SERVICE KEY is currently missing")` at import if it is unset, which stops `runserver`, gunicorn and `manage.py` commands such as `migrate`. |
 
 `core/judge0.py` and `core/hub_spot.py` read their variables with `os.environ` when the module is imported. `.env` is loaded earlier, in settings, so this works. Changing them requires a restart. See [code-execution.md](code-execution.md) and [hubspot.md](hubspot.md).

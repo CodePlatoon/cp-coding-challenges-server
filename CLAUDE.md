@@ -17,6 +17,8 @@ python manage.py seed_challenges        # required before any user can register 
 python manage.py runserver
 python manage.py test                    # all tests (core/tests.py covers password reset; needs HS_SERVICE_KEY set)
 python manage.py test core.tests.ClassName.test_name   # single test
+# Production (EC2) runs gunicorn under systemd in a venv, no Docker; see docs/deployment.md.
+# Alternative, Docker path:
 docker build -t server . && docker run -p 8000:8000 --env-file .env server   # gunicorn api_proj.wsgi
 ```
 
